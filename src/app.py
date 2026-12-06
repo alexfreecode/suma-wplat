@@ -132,8 +132,13 @@ DONATE_URL    = "https://revolut.me/oleksa49b"
 WEBSITE_URL = "https://sumawplat.pl"
 
 FONT_MONO = ("Courier New", 10)
-FONT_UI   = ("Segoe UI", 10)
-FONT_BTN  = ("Segoe UI", 10)
+FONT_UI   = ("Segoe UI", 11)
+FONT_BTN  = ("Segoe UI", 11)
+# Pojaśnienia pod polami. Były 8–9 pt w kolorze #666 na szarym tle i źle się
+# czytały — teraz 10 pt i ciemniejszy szary, nadal słabsze od tekstu głównego.
+FONT_HINT   = ("Segoe UI", 10)
+FONT_HINT_B = ("Segoe UI", 10, "bold")
+HINT_FG     = "#333333"
 WIN_W, WIN_H = 860, 680
 PAD = 10
 
@@ -1288,7 +1293,7 @@ class ContractorMatchDialog(tk.Toplevel):
             if m.get("remembered_missing"):
                 hint = (f"Zapamiętanej karty „{m['remembered_missing']}” nie ma już "
                         "w bazie Saldeo. " + hint)
-            tk.Label(row, text=hint, font=FONT_UI, bg="white", fg="#555555",
+            tk.Label(row, text=hint, font=FONT_UI, bg="white", fg=HINT_FG,
                      anchor="w", justify="left", wraplength=560
                      ).pack(fill=tk.X, padx=8)
 
@@ -1338,6 +1343,52 @@ class ContractorMatchDialog(tk.Toplevel):
     def _cancel(self):
         self.result = None
         self.destroy()
+
+
+# ─── Okno „Gotowe” po zapisaniu faktur ────────────────────────────────────────
+
+class ResultDialog(tk.Toplevel):
+    """Podsumowanie po wygenerowaniu pliku faktur: ikona, tekst czytelną
+    czcionką (przewijany, gdy uwag jest dużo), przycisk OK."""
+
+    def __init__(self, parent, title: str, message: str, warning: bool = False):
+        super().__init__(parent)
+        self.transient(parent)
+        self.grab_set()
+        self.title(title)
+        self.configure(bg="#f0f0f0")
+
+        outer = tk.Frame(self, bg="#f0f0f0", padx=16, pady=14)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        body = tk.Frame(outer, bg="#f0f0f0")
+        body.pack(fill=tk.BOTH, expand=True)
+        tk.Label(body, text="⚠" if warning else "✓",
+                 font=("Segoe UI", 26), bg="#f0f0f0",
+                 fg="#c47f00" if warning else "#107c10"
+                 ).pack(side=tk.LEFT, anchor="n", padx=(0, 12))
+
+        # wiersze po zawinięciu (~60 znaków w wierszu przy width=62)
+        lines = sum(max(1, -(-len(l) // 60)) for l in message.split(chr(10)))
+        txt = scrolledtext.ScrolledText(
+            body, font=FONT_UI, wrap=tk.WORD, width=62,
+            height=min(max(lines + 1, 6), 22), bg="#f0f0f0", fg="#1e1e1e",
+            relief=tk.FLAT, bd=0, highlightthickness=0)
+        txt.insert("1.0", message)
+        txt.configure(state=tk.DISABLED)
+        txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        ok = secondary_btn(outer, "OK", self.destroy, width=10)
+        ok.pack(pady=(12, 0))
+        self.bind("<Return>", lambda e: self.destroy())
+        self.bind("<Escape>", lambda e: self.destroy())
+
+        self.update_idletasks()
+        pw = parent.winfo_x() + parent.winfo_width()  // 2
+        ph = parent.winfo_y() + parent.winfo_height() // 2
+        self.geometry(f"+{pw - self.winfo_width()//2}+{max(0, ph - self.winfo_height()//2)}")
+        ok.focus_set()
+        self.wait_window()
 
 
 # ─── Okno „Pomoc” ─────────────────────────────────────────────────────────────
@@ -1410,11 +1461,11 @@ class AboutDialog(tk.Toplevel):
         tk.Label(outer, text=APP_NAME, font=("Segoe UI", 16, "bold"),
                  bg="#f0f0f0").pack(anchor="w")
         tk.Label(outer, text=f"Wersja {APP_VERSION}", font=FONT_UI,
-                 bg="#f0f0f0", fg="#444444").pack(anchor="w")
+                 bg="#f0f0f0", fg=HINT_FG).pack(anchor="w")
         tk.Label(outer,
                  text="Wpłaty od klientów z wyciągu bankowego,\n"
                       "gotowe do faktur w Saldeo Smart.",
-                 font=FONT_UI, bg="#f0f0f0", fg="#666666",
+                 font=FONT_UI, bg="#f0f0f0", fg=HINT_FG,
                  justify=tk.LEFT).pack(anchor="w", pady=(6, 0))
 
         secondary_btn(outer, "Strona programu (sumawplat.pl)",
@@ -1424,13 +1475,13 @@ class AboutDialog(tk.Toplevel):
         tk.Frame(outer, bg="#d0d0d0", height=1).pack(fill=tk.X, pady=12)
 
         # ── Aktualizacje ──
-        tk.Label(outer, text="Aktualizacje", font=("Segoe UI", 10, "bold"),
+        tk.Label(outer, text="Aktualizacje", font=("Segoe UI", 11, "bold"),
                  bg="#f0f0f0").pack(anchor="w")
         tk.Label(outer,
                  text="Program nie łączy się z internetem sam z siebie.\n"
                       "Kliknij poniżej, aby jednorazowo zapytać GitHub\n"
                       "o najnowszą wersję. Nic nie pobiera się automatycznie.",
-                 font=("Segoe UI", 9), bg="#f0f0f0", fg="#666666",
+                 font=FONT_HINT, bg="#f0f0f0", fg=HINT_FG,
                  justify=tk.LEFT).pack(anchor="w", pady=(2, 8))
 
         self._btn_sprawdz = secondary_btn(outer, "Sprawdź aktualizacje",
@@ -1444,7 +1495,7 @@ class AboutDialog(tk.Toplevel):
         # Ramka na listę zmian — pojawia się dopiero, gdy jest co pokazać
         self._zmiany_frame = tk.Frame(outer, bg="#f0f0f0")
         self._zmiany = scrolledtext.ScrolledText(
-            self._zmiany_frame, font=("Segoe UI", 9), wrap=tk.WORD,
+            self._zmiany_frame, font=FONT_HINT, wrap=tk.WORD,
             height=9, width=54, bg="white", fg="#1e1e1e",
             relief=tk.SUNKEN, bd=1,
         )
@@ -1460,20 +1511,20 @@ class AboutDialog(tk.Toplevel):
         self._btn_pobierz.pack(anchor="w")
         tk.Label(self._pobierz_frame,
                  text="Przed uruchomieniem instalatora zamknij program.",
-                 font=("Segoe UI", 9), bg="#f0f0f0", fg="#666666",
+                 font=FONT_HINT, bg="#f0f0f0", fg=HINT_FG,
                  justify=tk.LEFT).pack(anchor="w", pady=(4, 0))
 
         tk.Frame(outer, bg="#d0d0d0", height=1).pack(fill=tk.X, pady=12)
 
         # ── Wsparcie autora ──
-        tk.Label(outer, text="Wsparcie autora", font=("Segoe UI", 10, "bold"),
+        tk.Label(outer, text="Wsparcie autora", font=("Segoe UI", 11, "bold"),
                  bg="#f0f0f0").pack(anchor="w")
         tk.Label(outer,
                  text="Program jest darmowy i taki pozostanie.\n"
                       "Jeśli oszczędził Ci czasu, możesz podziękować dowolną\n"
                       "kwotą — choćby symboliczną, „na kawę”. Funkcje programu\n"
                       "w żaden sposób od tego nie zależą.",
-                 font=("Segoe UI", 9), bg="#f0f0f0", fg="#666666",
+                 font=FONT_HINT, bg="#f0f0f0", fg=HINT_FG,
                  justify=tk.LEFT).pack(anchor="w", pady=(2, 8))
 
         secondary_btn(outer, "☕  Postaw kawę (Revolut)",
@@ -1498,7 +1549,7 @@ class AboutDialog(tk.Toplevel):
             return
         self._sprawdzanie = True
         self._btn_sprawdz.configure(state=tk.DISABLED)
-        self._wynik.configure(text="Sprawdzam…", fg="#444444")
+        self._wynik.configure(text="Sprawdzam…", fg=HINT_FG)
         self._zmiany_frame.pack_forget()
         self._pobierz_frame.pack_forget()
 
@@ -1594,7 +1645,7 @@ class AboutDialog(tk.Toplevel):
         self._zmiany.configure(state=tk.NORMAL)
         self._zmiany.delete("1.0", tk.END)
         self._zmiany.insert("1.0", "\n".join(tekst).strip())
-        self._zmiany.tag_configure("naglowek", font=("Segoe UI", 9, "bold"))
+        self._zmiany.tag_configure("naglowek", font=FONT_HINT_B)
         for nr in naglowki:
             self._zmiany.tag_add("naglowek", f"{nr}.0", f"{nr}.end")
         self._zmiany.configure(state=tk.DISABLED)
@@ -1742,7 +1793,7 @@ class ServicesDialog(tk.Toplevel):
         self._tree.column("uzycie", width=140, anchor="w", stretch=False)
         # Usługa główna wyróżniona — stąd jej nie ruszamy, bo należy
         # do danych sprzedawcy
-        self._tree.tag_configure("main", font=("Segoe UI", 10, "bold"))
+        self._tree.tag_configure("main", font=("Segoe UI", 11, "bold"))
         self._tree.bind("<Double-1>", lambda e: self._rename())
 
         tsb = tk.Scrollbar(table, orient=tk.VERTICAL, command=self._tree.yview)
@@ -1752,7 +1803,7 @@ class ServicesDialog(tk.Toplevel):
 
         tk.Label(outer,
                  text="Pogrubiona pozycja to usługa główna z „Dane sprzedawcy”.",
-                 font=("Segoe UI", 8), bg="#f0f0f0", fg="#666666",
+                 font=FONT_HINT, bg="#f0f0f0", fg=HINT_FG,
                  justify=tk.LEFT).pack(anchor="w", pady=(0, 8))
 
         # -- Dodawanie --
@@ -2089,10 +2140,10 @@ class SaldeoDialog(tk.Toplevel):
         # Nagłówek kolumn — bez niego nie widać, po co jest pole obok nazwiska
         head = tk.Frame(inner, bg="white")
         head.pack(fill=tk.X, padx=6, pady=(2, 4))
-        tk.Label(head, text="Klient", font=("Segoe UI", 8, "bold"),
-                 bg="white", fg="#666666", width=26, anchor="w").pack(side=tk.LEFT)
-        tk.Label(head, text="Usługa na fakturze", font=("Segoe UI", 8, "bold"),
-                 bg="white", fg="#666666", anchor="w").pack(side=tk.LEFT)
+        tk.Label(head, text="Klient", font=FONT_HINT_B,
+                 bg="white", fg=HINT_FG, width=26, anchor="w").pack(side=tk.LEFT)
+        tk.Label(head, text="Usługa na fakturze", font=FONT_HINT_B,
+                 bg="white", fg=HINT_FG, anchor="w").pack(side=tk.LEFT)
 
         all_clients = sorted(self._df["name"].unique())
         for client in all_clients:
@@ -2169,7 +2220,7 @@ class SaldeoDialog(tk.Toplevel):
         tk.Label(outer,
                  text=("Domyślnie wyłączone — faktury importują się jako nieopłacone,\n"
                        "dzięki czemu można je później uzgodnić z wpłatami z wyciągu."),
-                 font=("Segoe UI", 8), fg="#666666", bg="#f0f0f0",
+                 font=FONT_HINT, fg=HINT_FG, bg="#f0f0f0",
                  justify="left").pack(anchor="w", pady=(0, 10))
 
         # ── Porównanie z bazą kontrahentów Saldeo (opcjonalnie) ──
@@ -2190,7 +2241,7 @@ class SaldeoDialog(tk.Toplevel):
                  text=("Wskaż plik wyeksportowany z Saldeo (Kontrahenci → Eksportuj),\n"
                        "a program ostrzeże o nowych kontrahentach i podobnych nazwach —\n"
                        "by uniknąć powstawania zduplikowanych kart w bazie Saldeo."),
-                 font=("Segoe UI", 8), fg="#666666", bg="#f0f0f0",
+                 font=FONT_HINT, fg=HINT_FG, bg="#f0f0f0",
                  justify="left").pack(anchor="w", pady=(0, 10))
 
         # ── Plik wyjściowy ──
@@ -2486,10 +2537,10 @@ class SaldeoDialog(tk.Toplevel):
         msg = f"Plik zapisany:\n{out_path}"
         if all_warnings:
             msg += "\n\nSzczegóły:\n" + "\n".join(all_warnings)
-        if needs_attention:
-            messagebox.showwarning("Gotowe (z uwagami)", msg, parent=self)
-        else:
-            messagebox.showinfo("Gotowe", msg, parent=self)
+        # Własne okno zamiast messagebox: systemowe okno ma małą czcionkę,
+        # której nie da się powiększyć, a lista uwag bywa długa
+        ResultDialog(self, "Gotowe (z uwagami)" if needs_attention else "Gotowe",
+                     msg, warning=needs_attention)
 
         self._result_path = out_path
         self.destroy()
@@ -2500,6 +2551,13 @@ class SaldeoDialog(tk.Toplevel):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
+        # Czcionki domyślne Tk (pola ttk, listy, nagłówki tabel) mają 9 pt —
+        # wyrównujemy je do FONT_UI, żeby wszystkie okna czytały się tak samo
+        for _f in ("TkDefaultFont", "TkTextFont", "TkHeadingFont"):
+            try:
+                tkfont.nametofont(_f).configure(size=FONT_UI[1])
+            except tk.TclError:
+                pass
         self.title(TITLE)
         self.resizable(True, True)
         self.minsize(640, 480)
@@ -2648,7 +2706,7 @@ class App(tk.Tk):
         self.status_var = tk.StringVar(
             value="☕ Spodobał się program? → menu „O programie”")
         tk.Label(self, textvariable=self.status_var,
-                 font=("Segoe UI", 9), bg="#e0e0e0",
+                 font=FONT_HINT, bg="#e0e0e0",
                  anchor="w", padx=PAD, pady=3,
                  relief=tk.SUNKEN).pack(fill=tk.X, side=tk.BOTTOM)
 
@@ -2815,7 +2873,7 @@ class App(tk.Tk):
         """Mały przycisk wstawiony w tekst raportu (przewija się razem z nim)."""
         btn = tk.Button(
             self.result_text, text=label, command=command,
-            font=("Segoe UI", 8), relief=tk.FLAT, bd=0, cursor="hand2",
+            font=FONT_HINT, relief=tk.FLAT, bd=0, cursor="hand2",
             bg="#e4e4e4", activebackground="#d0d0d0", fg="#1e1e1e",
             padx=6, pady=0, highlightthickness=1,
             highlightbackground="#c0c0c0",
