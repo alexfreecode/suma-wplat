@@ -73,14 +73,14 @@ def parse_kwota(value: str) -> float:
 
 def _clean_address(name_part: str) -> str:
     """Usuwa adres z tekstu „IMIĘ [ADRES]”, pozostawiając samo imię i nazwisko."""
-    # Usuwamy sufiks " ." (format BLIK: „TIUPA YELYZAVETA .”)
+    # Usuwamy sufiks " ." (format BLIK: „KOWALSKA ANNA .”)
     name_part = re.sub(r"\s+\.\s*$", "", name_part).strip()
     # Usuwamy adres z wyraźnym prefiksem ulicy
     name_part = re.split(r"\s+(?:UL\.|AL\.|OS\.|PL\.)", name_part)[0].strip()
     # Usuwamy kod pocztowy i wszystko po nim
     name_part = re.sub(r"\s+\d{2}-\d{3}.*$", "", name_part).strip()
     # Usuwamy „NAZWA_ULICY NUMER_DOMU” bez prefiksu (na końcu tekstu)
-    # Przykład: „BOHDAN HUDYMA GRANICZNA 53/74” → „BOHDAN HUDYMA”
+    # Przykład: „JAN NOWAK POLNA 5/7” → „JAN NOWAK”
     name_part = re.sub(r"\s+\S+\s+\d+[\w/]*\s*$", "", name_part).strip()
     return " ".join(name_part.split()).upper()
 

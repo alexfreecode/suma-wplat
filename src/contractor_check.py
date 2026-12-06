@@ -241,7 +241,7 @@ def check_clients(client_names: list[str], contractors: list[dict],
 
         # 4) nazwa pełna Saldeo jest podzbiorem tokenów z wyciągu —
         #    w Saldeo nazwa dwuczłonowa, w wyciągu trójczłonowa (z drugim
-        #    imieniem). Np.: {wieczorek, sabina} ⊆ {wieczorek, sabina, dorota}.
+        #    imieniem). Np.: {kowalska, anna} ⊆ {kowalska, anna, maria}.
         #    Sprawdzamy tylko nazwę pełną (≥ 2 tokeny).
         if not cands:
             cands = [c for c, ff, _ in ref

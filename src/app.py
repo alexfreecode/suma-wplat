@@ -107,7 +107,7 @@ def _save_config(data: dict) -> None:
 # Trzy człony (major.minor.patch): zostawia miejsce na poprawkę bez
 # udawania, że to nowa funkcjonalność — a poprawka jest prawdopodobna,
 # bo obsługę PKO pisaliśmy bez dostępu do prawdziwych wpłat klientów.
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 
 # Numer wersji w pasku tytułu: użytkownik pisząc „nie działa” zwykle nie wie,
 # co ma zainstalowane, a tutaj widzi to bez szukania. Sama nazwa nie mówi,
@@ -941,33 +941,36 @@ Jak z tego skorzystać — krok po kroku:
      plikiem, czy przerwać i najpierw pobrać świeży eksport z Saldeo.
 
   c) Kliknij „Generuj”. Program porówna nazwy klientów z listy operacji z bazą
-     kontrahentów Saldeo i obsłuży trzy sytuacje:
+     kontrahentów Saldeo i obsłuży takie sytuacje:
 
-       • DOKŁADNE DOPASOWANIE — nic się nie dzieje, faktura trafi prosto do
-         istniejącej karty kontrahenta;
+       • DOKŁADNE DOPASOWANIE: faktura trafi prosto do istniejącej karty.
+         Nazwę klienta program zapisze dokładnie tak, jak w karcie Saldeo
+         (z tą samą wielkością liter), żeby import nie utworzył drugiej karty;
 
-       • PODOBNA, ALE NIE IDENTYCZNA NAZWA — otworzy się dodatkowe okno
-         „Podobni kontrahenci w bazie Saldeo”. Dla każdej takiej pary zobaczysz
-         nazwę z listy operacji i podobną nazwę już istniejącą w Saldeo, a obok —
-         pole wyboru „To ten sam kontrahent — użyj nazwy z bazy Saldeo”:
-            – zaznacz je, jeśli to ta sama osoba — wówczas faktura zostanie
-              zapisana pod nazwą DOKŁADNIE TAKĄ, jak w bazie Saldeo, dzięki
-              czemu przy imporcie trafi do istniejącej karty (bez duplikatu);
-            – zostaw niezaznaczone, jeśli to inna osoba — nazwa pozostanie
-              taka, jak na liście operacji (Saldeo utworzy dla niej osobną kartę);
-         przycisk „Anuluj” w tym oknie przerywa całe generowanie faktur, jeśli
-         wolisz najpierw wyjaśnić wątpliwości;
+       • KILKA KART TEJ SAMEJ OSOBY: jeśli w Saldeo są już dwie lub więcej
+         karty jednego klienta (np. „Kowalski Jan” i „KOWALSKI JAN”), otworzy
+         się okno „Wybór karty kontrahenta w bazie Saldeo”. Wskazujesz w nim,
+         na którą kartę mają iść faktury;
 
-       • ZUPEŁNIE NOWY KLIENT — program tylko informuje, że dla takiej osoby
-         Saldeo utworzy nową kartę kontrahenta. To normalne i oczekiwane przy
-         pojawieniu się nowego klienta.
+       • PODOBNA, ALE NIE IDENTYCZNA NAZWA: w tym samym oknie zobaczysz nazwę
+         z listy operacji i podobne karty z Saldeo. Wybierz kartę, jeśli to ta
+         sama osoba (faktura zostanie zapisana pod nazwą z tej karty), albo
+         „To inna osoba, utwórz nową kartę”. Przycisk „Anuluj” przerywa całe
+         generowanie faktur, jeśli wolisz najpierw wyjaśnić wątpliwości;
 
-  d) Po zapisaniu pliku zobaczysz podsumowanie wszystkich tych ustaleń w
+       • ZUPEŁNIE NOWY KLIENT: program tylko informuje, że Saldeo utworzy dla
+         niego nową kartę. To normalne przy nowym kliencie.
+
+  d) Wybraną kartę program zapamiętuje. W kolejnych miesiącach faktury tego
+     klienta pójdą na tę samą kartę bez pytania. Jeśli zapamiętanej karty nie
+     będzie już w bazie (usunięta albo przemianowana), program o tym powie
+     i zapyta ponownie.
+
+  e) Po zapisaniu pliku zobaczysz podsumowanie wszystkich tych ustaleń w
      oknie „Gotowe (z uwagami)”, np.:
-        ✓  „Kowalski Jan” zostanie zapisane w fakturze jako
-           „JAN KOWALSKI” (zgodnie z bazą Saldeo)...
-        ℹ  Nowy kontrahent: „Anna Nowak” — zostanie utworzona dla niego
-           nowa karta...
+        ✓  „KOWALSKI JAN”: w bazie Saldeo są 2 karty tej osoby, faktura
+           pójdzie na „Kowalski Jan”. Wybór zapamiętany.
+        ℹ  Nowy kontrahent: „Anna Nowak” — nie znaleziono go w bazie...
 
 Jeśli nie wskażesz pliku z bazą kontrahentów — program po prostu pominie ten
 krok i będzie działał tak, jak dotychczas.
@@ -1189,7 +1192,7 @@ class SellerSetupDialog(tk.Toplevel):
         self.destroy()
 
 
-# ─── Okno „Podobni kontrahenci w bazie Saldeo” ────────────────────────────────
+# ─── Okno „Wybór karty kontrahenta w bazie Saldeo” ────────────────────────────
 
 class ContractorMatchDialog(tk.Toplevel):
     """
