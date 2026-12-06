@@ -11,7 +11,8 @@ dla nich przy imporcie zostanie utworzona nowa karta.
 Użycie:
     contractors = load_saldeo_contractors("eksport_kontrahentow.csv")
     results = check_clients(["Jan Kowalski", ...], contractors)
-    # results: [{"name": ..., "status": "exact"|"similar"|"new", "matched": ...}, ...]
+    # results: [{"name": ..., "status": "remembered"|"exact"|"similar"|"new",
+    #            "matched": ..., "candidates": [...]}, ...]
 """
 
 import csv
@@ -125,11 +126,15 @@ def has_nip(client_name: str, nip_names: set[str]) -> bool:
 
 # ── Porównanie klientów z bazą ───────────────────────────────────────────────
 
-def check_clients(client_names: list[str], contractors: list[dict]) -> list[dict]:
+def check_clients(client_names: list[str], contractors: list[dict],
+                  remembered: dict[str, str] | None = None) -> list[dict]:
     """
     Porównuje nazwy klientów z wyciągu z bazą kontrahentów Saldeo.
 
-    Zwraca listę {"name", "status", "matched"} dla każdej nazwy:
+    Zwraca listę {"name", "status", "matched", "candidates"} dla każdej nazwy:
+      "remembered" — użytkownik wybrał już wcześniej kartę dla tego klienta
+                  i ta karta nadal jest w bazie; faktura idzie na nią
+                  bez pytania;
       "exact"   — dokładna zgodność (bez uwzględniania wielkości liter/spacji/
                   diakrytyków) — faktura podepnie się pod istniejącą kartę
                   kontrahenta;
@@ -137,6 +142,20 @@ def check_clients(client_names: list[str], contractors: list[dict]) -> list[dict
                   duże prawdopodobieństwo, że to ta sama osoba, a import
                   utworzy zduplikowaną kartę;
       "new"     — nie znaleziono żadnej zgodności — Saldeo utworzy nową kartę.
+
+    "candidates" — WSZYSTKIE karty pasujące na tym samym etapie porównania,
+    najlepsza pierwsza ("matched" == candidates[0]). Gdy w bazie są już dwie
+    karty tej samej osoby (np. różniące się tylko wielkością liter), lista
+    ma kilka pozycji i użytkownik musi wskazać, na którą ma iść faktura —
+    inaczej wybór zależałby od kolejności wierszy w eksporcie CSV, która
+    może się zmienić z miesiąca na miesiąc.
+
+    "remembered_missing" (tylko gdy True) — był zapamiętany wybór, ale tej
+    karty nie ma już w bazie (usunięta lub przemianowana); klient przeszedł
+    zwykłe porównanie.
+
+    remembered: {norm_name(nazwa z wyciągu): Nazwa skrócona karty} —
+    zapamiętane wcześniejsze wybory użytkownika.
 
     Logika porównania używa „Nazwy pełnej” jako głównego celu wyszukiwania —
     jest ona zawsze bliższa rzeczywistemu imieniu i nazwisku z wyciągu.
@@ -170,80 +189,81 @@ def check_clients(client_names: list[str], contractors: list[dict]) -> list[dict
         short_form = (_normalize(cmp_short), _tokens(cmp_short), _sorted_norm(cmp_short)) if cmp_short else None
         ref.append((canonical, full_form, short_form))
 
+    remembered = remembered or {}
+
+    def _fuzzy(text: str, idx: int) -> list[str]:
+        """Karty o podobieństwie ≥ progu, od najbardziej podobnej."""
+        scored = []
+        for canonical, full_form, short_form in ref:
+            form = full_form or short_form
+            if not form:
+                continue
+            ratio = SequenceMatcher(None, text, form[idx]).ratio()
+            if ratio >= SIMILARITY_THRESHOLD:
+                scored.append((ratio, canonical))
+        # sort stabilny — przy równym podobieństwie zostaje kolejność z bazy
+        scored.sort(key=lambda t: -t[0])
+        return [c for _, c in scored]
+
     results: list[dict] = []
     for name in client_names:
         norm_name   = _normalize(name)
         name_tokens = _tokens(name)
-        status, matched = "new", None
 
-        # 1) dokładna zgodność z nazwą PEŁNĄ — najpewniejszy sygnał:
-        #    „Nazwa pełna” jest zawsze najbliższa zapisowi z wyciągu
-        for canonical, full_form, _ in ref:
-            if full_form and norm_name == full_form[0]:
-                status, matched = "exact", canonical
-                break
+        # 0) zapamiętany wybór użytkownika — o ile karta nadal istnieje.
+        #    Porównujemy dokładnie (z wielkością liter): Nazwa skrócona to
+        #    klucz importu, a karty-bliźniaki różnią się często tylko nią.
+        missing = False
+        chosen = remembered.get(" ".join(name.upper().split()))
+        if chosen:
+            if chosen in seen:
+                results.append({"name": name, "status": "remembered",
+                                "matched": chosen, "candidates": [chosen]})
+                continue
+            missing = True
 
-        # 2) dokładna zgodność z nazwą SKRÓCONĄ (wariant zapasowy):
-        #    działa, gdy nazwa pełna jest pusta albo skrócony pseudonim
-        #    przypadkiem pokrywa się z nazwą z wyciągu
-        if status == "new":
-            for canonical, _, short_form in ref:
-                if short_form and norm_name == short_form[0]:
-                    status, matched = "exact", canonical
-                    break
+        status, cands = "new", []
+
+        # 1) + 2) dokładna zgodność: najpierw z nazwą PEŁNĄ (najpewniejszy
+        #    sygnał — jest zawsze najbliższa zapisowi z wyciągu), potem ze
+        #    SKRÓCONĄ (wariant zapasowy: pusta nazwa pełna albo pseudonim
+        #    przypadkiem równy nazwie z wyciągu). Zbieramy wszystkie karty.
+        cands = [c for c, ff, _ in ref if ff and norm_name == ff[0]]
+        cands += [c for c, _, sf in ref
+                  if sf and norm_name == sf[0] and c not in cands]
+        if cands:
+            status = "exact"
 
         # 3) inna kolejność słów — „Kowalski Jan” / „Jan Kowalski”
-        #    sprawdzamy najpierw nazwę pełną, potem skróconą
-        if status == "new":
-            for canonical, full_form, short_form in ref:
-                for form in (full_form, short_form):
-                    if form and name_tokens and name_tokens == form[1]:
-                        status, matched = "similar", canonical
-                        break
-                if status == "similar":
-                    break
+        if not cands and name_tokens:
+            cands = [c for c, ff, sf in ref
+                     if any(f and name_tokens == f[1] for f in (ff, sf))]
 
         # 4) nazwa pełna Saldeo jest podzbiorem tokenów z wyciągu —
         #    w Saldeo nazwa dwuczłonowa, w wyciągu trójczłonowa (z drugim
         #    imieniem). Np.: {wieczorek, sabina} ⊆ {wieczorek, sabina, dorota}.
         #    Sprawdzamy tylko nazwę pełną (≥ 2 tokeny).
-        if status == "new":
-            for canonical, full_form, _ in ref:
-                if full_form and len(full_form[1]) >= 2 and full_form[1].issubset(name_tokens):
-                    status, matched = "similar", canonical
-                    break
+        if not cands:
+            cands = [c for c, ff, _ in ref
+                     if ff and len(ff[1]) >= 2 and ff[1].issubset(name_tokens)]
 
         # 5) rozmyte podobieństwo tekstów — literówki, drobne różnice zapisu.
-        #    Porównujemy z nazwą pełną; gdy jej brak — ze skróconą.
-        if status == "new":
-            best_ratio, best_match = 0.0, None
-            for canonical, full_form, short_form in ref:
-                form = full_form or short_form
-                if not form:
-                    continue
-                ratio = SequenceMatcher(None, norm_name, form[0]).ratio()
-                if ratio > best_ratio:
-                    best_ratio, best_match = ratio, canonical
-            if best_ratio >= SIMILARITY_THRESHOLD:
-                status, matched = "similar", best_match
+        if not cands:
+            cands = _fuzzy(norm_name, 0)
 
         # 6) inna kolejność słów + literówka jednocześnie.
         #    Sortujemy tokeny alfabetycznie — przestawienie przestaje
         #    przeszkadzać, a literówka staje się jedyną różnicą.
-        #    Porównujemy z nazwą pełną; gdy jej brak — ze skróconą.
-        if status == "new":
-            sorted_name = _sorted_norm(name)
-            best_ratio, best_match = 0.0, None
-            for canonical, full_form, short_form in ref:
-                form = full_form or short_form
-                if not form:
-                    continue
-                ratio = SequenceMatcher(None, sorted_name, form[2]).ratio()
-                if ratio > best_ratio:
-                    best_ratio, best_match = ratio, canonical
-            if best_ratio >= SIMILARITY_THRESHOLD:
-                status, matched = "similar", best_match
+        if not cands:
+            cands = _fuzzy(_sorted_norm(name), 2)
 
-        results.append({"name": name, "status": status, "matched": matched})
+        if cands and status == "new":
+            status = "similar"
+
+        r = {"name": name, "status": status,
+             "matched": cands[0] if cands else None, "candidates": cands}
+        if missing:
+            r["remembered_missing"] = chosen
+        results.append(r)
 
     return results

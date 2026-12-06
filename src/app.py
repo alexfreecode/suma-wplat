@@ -218,6 +218,36 @@ def _confirm_private(name: str) -> None:
     _save_config(cfg)
 
 
+# ─── Zapamiętane karty kontrahentów Saldeo ─────────────────────────────────────
+#
+# Eksport bazy Saldeo nie ma identyfikatora karty, a import faktur szuka karty
+# po „Nazwie skróconej”. Żeby faktury klienta szły co miesiąc na tę samą kartę
+# (także gdy w Saldeo są już dwie karty tej osoby), program pamięta w config.json:
+#   "contractor_cards": {norm_name(nazwa z wyciągu): Nazwa skrócona karty}
+
+def _remembered_cards() -> dict[str, str]:
+    return dict(_load_config().get("contractor_cards", {}))
+
+
+def _remember_cards(chosen: dict[str, str]) -> None:
+    """chosen: {nazwa z wyciągu: Nazwa skrócona karty}."""
+    if not chosen:
+        return
+    cfg = _load_config()
+    cards = dict(cfg.get("contractor_cards", {}))
+    for name, short in chosen.items():
+        cards[norm_name(name)] = short
+    cfg["contractor_cards"] = dict(sorted(cards.items()))
+    _save_config(cfg)
+
+
+def _cards_word(n: int) -> str:
+    """„2 karty”, „5 kart”."""
+    if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
+        return f"{n} karty"
+    return f"{n} kart"
+
+
 def _nip_hints(client_names) -> set[str]:
     """Klienci z raportu, którzy w bazie Saldeo mają kartę z NIP-em
     i których użytkownik nie potwierdził jeszcze jako osoby prywatne.
@@ -1158,32 +1188,40 @@ class SellerSetupDialog(tk.Toplevel):
 
 class ContractorMatchDialog(tk.Toplevel):
     """
-    Modalne okno rozstrzygania „podejrzanie podobnych” dopasowań do bazy
-    kontrahentów Saldeo.
+    Modalne okno wyboru karty kontrahenta Saldeo dla klientów, przy których
+    porównanie z bazą nie jest jednoznaczne:
+      • „similar” — w bazie jest podejrzanie podobna, lecz nieidentyczna
+        nazwa (jedna lub kilka kart);
+      • „exact” z kilkoma kartami — w bazie są już dwie lub więcej karty
+        tej samej osoby (np. różniące się tylko wielkością liter).
 
-    Dla każdej pary (nazwa z wyciągu ↔ podobna nazwa z bazy Saldeo) użytkownik
-    decyduje: to ta sama osoba czy nie.
-      • Jeśli „tak” — w fakturze zostanie użyta nazwa Z BAZY SALDEO, aby
-        Saldeo przy imporcie podpięło fakturę pod istniejącą kartę kontrahenta
-        (a nie utworzyło zduplikowanej).
-      • Jeśli „nie” — nazwa pozostanie jak w wyciągu (powstanie nowa karta).
+    Dla każdego klienta użytkownik wskazuje jedną kartę (faktura zostanie
+    wystawiona pod jej Nazwą skróconą, więc Saldeo podepnie ją pod tę
+    właśnie kartę), a przy „similar” może też wybrać „to inna osoba”
+    (nazwa zostanie jak w wyciągu, powstanie nowa karta). Wybrana karta
+    jest zapamiętywana i w kolejnych miesiącach używana bez pytania.
 
     Wynik — self.result:
-      dict {nazwa_z_wyciągu: nazwa_z_bazy_Saldeo} tylko dla potwierdzonych par,
-      albo None, gdy użytkownik kliknął „Anuluj” (generowanie należy przerwać).
+      dict {nazwa_z_wyciągu: Nazwa skrócona wybranej karty} dla klientów,
+      którym wskazano kartę, albo None, gdy użytkownik kliknął „Anuluj”
+      (generowanie należy przerwać).
     """
 
-    def __init__(self, parent: tk.Tk, matches: list[dict]):
+    _NEW = "\x00new"   # wartość radia „to inna osoba — nowa karta”
+
+    def __init__(self, parent: tk.Tk, matches: list[dict],
+                 cards: dict[str, dict] | None = None):
         super().__init__(parent)
         self.transient(parent)
         self.grab_set()
 
-        self.title("Podobni kontrahenci w bazie Saldeo")
+        self.title("Wybór karty kontrahenta w bazie Saldeo")
         self.resizable(False, False)
         self.configure(bg="#f0f0f0")
 
         self._matches = matches
-        self._vars: list[tk.BooleanVar] = []
+        self._cards = cards or {}
+        self._vars: list[tk.StringVar] = []
         self.result: dict[str, str] | None = None
 
         self._build_ui()
@@ -1191,42 +1229,94 @@ class ContractorMatchDialog(tk.Toplevel):
         self.update_idletasks()
         pw = parent.winfo_x() + parent.winfo_width()  // 2
         ph = parent.winfo_y() + parent.winfo_height() // 2
-        self.geometry(f"+{pw - self.winfo_width()//2}+{ph - self.winfo_height()//2}")
+        self.geometry(f"+{pw - self.winfo_width()//2}+{max(0, ph - self.winfo_height()//2)}")
 
         self.protocol("WM_DELETE_WINDOW", self._cancel)
         self.wait_window()
+
+    def _card_label(self, short: str) -> str:
+        """„Nazwa skrócona” plus nazwa pełna i NIP, gdy coś wnoszą."""
+        card = self._cards.get(short, {})
+        text = f"„{short}”"
+        full = (card.get("full") or "").strip()
+        if full and full != short:
+            text += f"   (nazwa pełna: {full})"
+        if card.get("nip"):
+            text += f"   NIP {card['nip']}"
+        return text
 
     def _build_ui(self):
         outer = tk.Frame(self, bg="#f0f0f0", padx=16, pady=14)
         outer.pack(fill=tk.BOTH, expand=True)
 
         tk.Label(outer,
-                 text=("Niektóre nazwy klientów z listy operacji są bardzo podobne do\n"
-                       "kontrahentów już istniejących w bazie Saldeo. Zaznacz, jeśli\n"
-                       "to ta sama osoba — wtedy faktura zostanie wystawiona pod\n"
-                       "nazwą z bazy Saldeo, co pozwoli uniknąć powstania\n"
-                       "zduplikowanej karty kontrahenta."),
+                 text=("Dla tych klientów z listy operacji baza Saldeo nie daje\n"
+                       "jednoznacznej odpowiedzi. Wskaż kartę kontrahenta, na którą\n"
+                       "ma iść faktura: zostanie wystawiona pod nazwą z tej karty,\n"
+                       "więc Saldeo nie utworzy zduplikowanej karty.\n\n"
+                       "Wybór zostanie zapamiętany: w kolejnych miesiącach faktury\n"
+                       "tego klienta pójdą na tę samą kartę bez pytania."),
                  font=FONT_UI, bg="#f0f0f0", justify="left",
                  anchor="w").pack(anchor="w", pady=(0, 12))
 
-        list_frame = tk.Frame(outer, bg="#f0f0f0")
-        list_frame.pack(fill=tk.BOTH, expand=True)
+        # Lista może być długa — przewijana, gdy nie mieści się w oknie
+        holder = tk.Frame(outer, bg="#f0f0f0")
+        holder.pack(fill=tk.BOTH, expand=True)
+        canvas = tk.Canvas(holder, bg="#f0f0f0", highlightthickness=0)
+        list_frame = tk.Frame(canvas, bg="#f0f0f0")
+        canvas.create_window((0, 0), window=list_frame, anchor="nw")
 
         for m in self._matches:
-            var = tk.BooleanVar(value=False)
+            cands = m.get("candidates") or [m["matched"]]
+            twins = m["status"] == "exact"
+            var = tk.StringVar(value=cands[0] if twins else self._NEW)
             self._vars.append(var)
 
             row = tk.Frame(list_frame, bg="white", relief=tk.GROOVE, bd=1)
             row.pack(fill=tk.X, pady=3)
 
             tk.Label(row, text=f"Z listy operacji: „{m['name']}”",
-                     font=FONT_UI, bg="white", anchor="w").pack(fill=tk.X, padx=8, pady=(6, 0))
-            tk.Label(row, text=f"W bazie Saldeo:  „{m['matched']}”",
-                     font=FONT_UI, bg="white", fg="#0078d4", anchor="w").pack(fill=tk.X, padx=8)
-            tk.Checkbutton(row, variable=var, bg="white", anchor="w",
-                           font=FONT_UI,
-                           text="To ten sam kontrahent — użyj nazwy z bazy Saldeo"
-                           ).pack(fill=tk.X, padx=6, pady=(0, 6))
+                     font=FONT_UI, bg="white", anchor="w"
+                     ).pack(fill=tk.X, padx=8, pady=(6, 0))
+            if twins:
+                hint = (f"W bazie Saldeo są {_cards_word(len(cands))} tej osoby. "
+                        "Na którą wystawiać faktury?")
+            elif len(cands) > 1:
+                hint = "W bazie Saldeo są podobne karty. Czy to któraś z nich?"
+            else:
+                hint = "W bazie Saldeo jest podobna karta. Czy to ta sama osoba?"
+            if m.get("remembered_missing"):
+                hint = (f"Zapamiętanej karty „{m['remembered_missing']}” nie ma już "
+                        "w bazie Saldeo. " + hint)
+            tk.Label(row, text=hint, font=FONT_UI, bg="white", fg="#555555",
+                     anchor="w", justify="left", wraplength=560
+                     ).pack(fill=tk.X, padx=8)
+
+            for short in cands:
+                tk.Radiobutton(row, variable=var, value=short, bg="white",
+                               anchor="w", font=FONT_UI, fg="#0078d4",
+                               text=self._card_label(short)
+                               ).pack(fill=tk.X, padx=6)
+            if not twins:
+                tk.Radiobutton(row, variable=var, value=self._NEW, bg="white",
+                               anchor="w", font=FONT_UI,
+                               text="To inna osoba, utwórz nową kartę"
+                               ).pack(fill=tk.X, padx=6)
+            tk.Frame(row, bg="white", height=4).pack()
+
+        list_frame.update_idletasks()
+        width = list_frame.winfo_reqwidth()
+        height = list_frame.winfo_reqheight()
+        max_h = int(self.winfo_screenheight() * 0.55)
+        canvas.configure(width=width, height=min(height, max_h),
+                         scrollregion=(0, 0, width, height))
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        if height > max_h:
+            sb = tk.Scrollbar(holder, orient=tk.VERTICAL, command=canvas.yview)
+            canvas.configure(yscrollcommand=sb.set)
+            sb.pack(side=tk.RIGHT, fill=tk.Y)
+            self.bind("<MouseWheel>", lambda e: canvas.yview_scroll(
+                -1 if e.delta > 0 else 1, "units"))
 
         btn_row = tk.Frame(outer, bg="#f0f0f0")
         btn_row.pack(pady=(14, 0))
@@ -1239,9 +1329,9 @@ class ContractorMatchDialog(tk.Toplevel):
 
     def _confirm(self):
         self.result = {
-            m["name"]: m["matched"]
+            m["name"]: var.get()
             for m, var in zip(self._matches, self._vars)
-            if var.get()
+            if var.get() != self._NEW
         }
         self.destroy()
 
@@ -2257,6 +2347,8 @@ class SaldeoDialog(tk.Toplevel):
         # ── Porównanie z bazą kontrahentów Saldeo (gdy wskazano plik) ──
         contractor_warnings: list[str] = []
         name_overrides: dict[str, str] = {}
+        chosen_cards: dict[str, str] = {}   # do zapamiętania po udanym zapisie
+        full_names: dict[str, str] = {}
         if contractors_csv:
             try:
                 contractors = load_saldeo_contractors(contractors_csv)
@@ -2270,10 +2362,17 @@ class SaldeoDialog(tk.Toplevel):
                     included = sorted(
                         name for name, var in self._client_vars.items() if var.get()
                     )
-                    check_results = check_clients(included, contractors)
+                    check_results = check_clients(included, contractors,
+                                                  _remembered_cards())
+                    cards = {(c["short"] or c["full"]).strip(): c
+                             for c in reversed(contractors)}
+                    full_names = {s: (c.get("full") or "").strip()
+                                  for s, c in cards.items()}
+                    remembered = [r for r in check_results if r["status"] == "remembered"]
                     similar = [r for r in check_results if r["status"] == "similar"]
                     new     = [r for r in check_results if r["status"] == "new"]
                     exact   = [r for r in check_results if r["status"] == "exact"]
+                    twins   = [r for r in exact if len(r["candidates"]) > 1]
 
                     # Podsumowanie pokazujemy ZAWSZE, także gdy wszystko się
                     # zgadza. Bez tego przy samych trafieniach okno milczało
@@ -2281,25 +2380,55 @@ class SaldeoDialog(tk.Toplevel):
                     contractor_warnings.append(
                         f"Sprawdzono {len(check_results)} klientów z bazą Saldeo "
                         f"({len(contractors)} kontrahentów): "
+                        f"{len(remembered)} z zapamiętanego wyboru, "
                         f"{len(exact)} dokładnych, {len(similar)} podobnych, "
                         f"{len(new)} nowych."
                     )
 
-                    # Podejrzanie podobne nazwy — decyzję podejmuje użytkownik:
-                    # „czy to ten sam kontrahent?” → jeśli tak, w fakturze
-                    # zostanie użyta nazwa z bazy Saldeo (jak w bazie),
-                    # by nie tworzyć zduplikowanej karty.
-                    if similar:
-                        dlg = ContractorMatchDialog(self, similar)
+                    # Zapamiętana karta i jedyna dokładnie zgodna karta: faktura
+                    # idzie pod Nazwą skróconą tej karty, zapisaną dokładnie
+                    # jak w Saldeo (z wielkością liter). Nazwa z wyciągu bywa
+                    # zapisana inaczej („KOWALSKI JAN” / „Kowalski Jan”), a import
+                    # z inną pisownią potrafi utworzyć drugą kartę tej osoby.
+                    for r in remembered:
+                        name_overrides[r["name"]] = r["matched"]
+                    for r in exact:
+                        if len(r["candidates"]) == 1:
+                            name_overrides[r["name"]] = r["matched"]
+                            chosen_cards[r["name"]] = r["matched"]
+
+                    # Niejednoznaczne: podobne nazwy oraz kilka kart tej samej
+                    # osoby. Decyzję podejmuje użytkownik, wybór zapamiętujemy.
+                    to_decide = twins + similar
+                    decided: dict[str, str] = {}
+                    if to_decide:
+                        dlg = ContractorMatchDialog(self, to_decide, cards)
                         if dlg.result is None:
                             return  # użytkownik kliknął „Anuluj” — przerywamy generowanie
-                        name_overrides = dlg.result
+                        decided = dlg.result
+                        name_overrides.update(decided)
+                        chosen_cards.update(decided)
+
+                    for r in check_results:
+                        if r.get("remembered_missing"):
+                            contractor_warnings.append(
+                                f"⚠ Zapamiętanej karty „{r['remembered_missing']}” "
+                                f"dla „{r['name']}” nie ma już w bazie Saldeo, "
+                                "karta została wybrana ponownie."
+                            )
+
+                    for r in twins:
+                        contractor_warnings.append(
+                            f"✓ „{r['name']}”: w bazie Saldeo są "
+                            f"{_cards_word(len(r['candidates']))} tej osoby, faktura "
+                            f"pójdzie na „{decided[r['name']]}”. Wybór zapamiętany."
+                        )
 
                     for r in similar:
-                        if r["name"] in name_overrides:
+                        if r["name"] in decided:
                             contractor_warnings.append(
                                 f"✓ „{r['name']}” zostanie zapisane w fakturze jako "
-                                f"„{name_overrides[r['name']]}” — zgodnie z bazą Saldeo, "
+                                f"„{decided[r['name']]}” — zgodnie z bazą Saldeo, "
                                 "by uniknąć powstania zduplikowanej karty kontrahenta."
                             )
                         else:
@@ -2336,10 +2465,14 @@ class SaldeoDialog(tk.Toplevel):
                 # inaczej przemianowani klienci zgubiliby swoją usługę
                 client_services={name_overrides.get(k, k): v
                                  for k, v in selected_services.items()},
+                full_names=full_names or None,
             )
         except Exception as exc:
             messagebox.showerror("Błąd podczas generowania", str(exc), parent=self)
             return
+
+        # Plik zapisany — dopiero teraz zapamiętujemy wybrane karty
+        _remember_cards(chosen_cards)
 
         all_warnings = contractor_warnings + warnings
 

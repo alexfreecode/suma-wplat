@@ -122,6 +122,7 @@ def generate_saldeo_xlsx(
     service_name: str | None = None,
     mark_paid: bool = False,
     client_services: dict[str, str] | None = None,
+    full_names: dict[str, str] | None = None,
 ) -> tuple[str, list[str]]:
     """
     Generuje plik Excel importu faktur dla Saldeo Smart.
@@ -152,6 +153,10 @@ def generate_saldeo_xlsx(
                      nazwami PO zastosowaniu name_overrides (czyli takimi, jakie
                      faktycznie trafiają na fakturę). Klient spoza mapowania
                      dostaje service_name. None → wszyscy dostają service_name.
+    full_names     : mapowanie {Nazwa skrócona: Nazwa pełna} istniejących kart
+                     Saldeo — gdy klient idzie na istniejącą kartę, w kolumnie
+                     „Nazwa pełna kontrahenta” wpisujemy nazwę pełną z tej karty,
+                     a nie powtórzoną nazwę skróconą. None → nazwa skrócona.
     mark_paid      : czy wypełnić kolumnę „Zapłacono” kwotą faktury.
                      False (domyślnie) → kolumna pozostaje PUSTA, dzięki czemu
                      po imporcie faktury są w Saldeo nieopłacone i można je
@@ -246,7 +251,8 @@ def generate_saldeo_xlsx(
         row["Data dostawy"]                         = data_dostawy
         row["Termin płatności"]                     = issue_date.strftime("%d.%m.%Y")
         row["Nabywca (nazwa skrócona kontrahenta)"] = name
-        row["Nazwa pełna kontrahenta"]              = name
+        row["Nazwa pełna kontrahenta"]              = (full_names or {}).get(
+            name) or name
         row["Adres"]                                = street
         row["Kod pocztowy"]                         = postal
         row["Miejscowość"]                          = city
