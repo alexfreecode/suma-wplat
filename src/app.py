@@ -300,7 +300,7 @@ def _koloruj_raport(text: tk.Text, report_text: str, theme: dict) -> None:
             tag = "klienci"
         elif s.startswith(("POZOSTAŁE WPŁYWY", "FIRMY (POZA RAPORTEM)")):
             tag = "wplywy"
-        elif s.startswith("WYDATKI"):
+        elif s.startswith(("WYDATKI", "JEDEN RACHUNEK, RÓŻNE NAZWISKA")):
             tag = "wydatki"
         elif s.startswith(("SUMA KONTROLNA", "RAZEM")):
             tag = "suma"

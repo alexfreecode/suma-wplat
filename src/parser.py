@@ -742,6 +742,8 @@ def print_reconciliation_report(file_path: str, encoding: str, output_lines: lis
             else:
                 out(f"  {'':<12}  {amount_str:>16}   {label}  (× {int(row['n'])})")
 
+    print_shared_accounts(df[df["category"] == "Klienci"], out)
+
     out()
     out("═" * 64)
     out(f"  SUMA KONTROLNA (wszystkie operacje):  "
@@ -862,7 +864,65 @@ def print_report(df: pd.DataFrame, output_lines: list,
     out()
     out(f"  Unikalnych klientów: {clients_count}")
     out("═" * 64)
+    print_shared_accounts(df, out)
     _print_firms(firms, out)
+
+
+def shared_accounts(df: pd.DataFrame) -> list[tuple[str, pd.DataFrame]]:
+    """Rachunki, z których przyszły wpłaty pod RÓŻNYMI nazwiskami.
+
+    Program grupuje wpłaty po nazwisku z wyciągu, więc dwie osoby płacące
+    z jednego rachunku (wspólne konto, ktoś płaci za kogoś) dostają dwie
+    osobne faktury. Nie musi to być błąd, ale warto to zobaczyć.
+
+    Zwraca [(rachunek, wpłaty z tego rachunku), ...]; pusta lista, gdy
+    nie ma takich rachunków albo bank nie podał numerów."""
+    if df.empty or "account" not in df.columns:
+        return []
+    d = df.assign(_acc=df["account"].apply(norm_account),
+                  _name=df["name"].apply(norm_name))
+    d = d[d["_acc"].str.len() >= 10]
+    out = []
+    for acc, grp in d.groupby("_acc", sort=False):
+        if grp["_name"].nunique() > 1:
+            out.append((acc, grp.drop(columns=["_acc", "_name"])))
+    return out
+
+
+def fmt_account(acc: str) -> str:
+    """26 cyfr → „50 1140 2004 0000 3802 8626 6538”."""
+    acc = norm_account(acc)
+    if len(acc) != 26:
+        return acc
+    return acc[:2] + " " + " ".join(acc[i:i + 4] for i in range(2, 26, 4))
+
+
+def print_shared_accounts(df: pd.DataFrame, out) -> None:
+    """Blok ostrzeżenia „Jeden rachunek, różne nazwiska”."""
+    shared = shared_accounts(df)
+    if not shared:
+        return
+    out()
+    out()
+    out("═" * 64)
+    out("  JEDEN RACHUNEK, RÓŻNE NAZWISKA")
+    out("═" * 64)
+    out("  Wpłaty z tego samego rachunku przyszły pod różnymi nazwiskami.")
+    out("  Program wystawi każdemu osobną fakturę. Sprawdź, czy to na pewno")
+    out("  różne osoby (np. wspólne konto albo ktoś płaci za kogoś innego).")
+    for acc, grp in shared:
+        out()
+        out(f"  Rachunek {fmt_account(acc)}:")
+        summary = (grp.groupby("name", sort=False)
+                   .agg(n=("amount", "count"), s=("amount", "sum"))
+                   .reset_index())
+        for _, row in summary.iterrows():
+            n = int(row["n"])
+            word = "wpłata" if n == 1 else ("wpłaty" if n % 10 in (2, 3, 4)
+                   and n % 100 not in (12, 13, 14) else "wpłat")
+            out(f"    {row['name']:<33}  {n:>3} {word:<7}"
+                f"{fmt_amount(row['s']) + ' PLN':>16}")
+    out("═" * 64)
 
 
 def _print_firms(firms: pd.DataFrame | None, out) -> None:
